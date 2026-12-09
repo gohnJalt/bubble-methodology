@@ -29,6 +29,19 @@ jobs:
           EVDS_API_KEY: ${{ secrets.EVDS_API_KEY }}
           ESTAT_APP_ID: ${{ secrets.ESTAT_APP_ID }}
 
+      # EURUSD fair value lens (github.com/gohnJalt/fx-fair-value) -> site/fx.json. If the export fails, the
+      # live fx.json is re-served: its old `built` stamp shows as stale on the page, and the other lenses still deploy.
+      - uses: actions/checkout@v4
+        continue-on-error: true
+        with: { repository: gohnJalt/fx-fair-value, path: fx }
+      - run: |
+          pip install -q -r fx/requirements.txt && python fx/site_export.py site/fx.json ||
+            curl -fsS https://marketpanel.breezeblocks.workers.dev/fx.json -o site/fx.json ||
+            echo "::warning::fx.json unavailable: EURUSD page will show an error"
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          TIINGO_API_KEY: ${{ secrets.TIINGO_API_KEY }}
+
       - uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -18,7 +18,7 @@ New York and London need no credentials. Asia needs `ESTAT_APP_ID`, Turkey needs
 `EVDS_API_KEY`. A market whose key is missing shows an error card; the rest of the
 site works normally.
 
-`FRED_API_KEY` is not used: FRED's CSV endpoint is public.
+The valuation lens needs no `FRED_API_KEY` (FRED's CSV endpoint is public); the fair value lens uses the FRED API and needs one.
 
 ## Deploy
 
@@ -29,7 +29,8 @@ runs, so a feed that fails is served stale and flagged on the page.
 
 Repository secrets it needs: `CLOUDFLARE_API_TOKEN` (template "Edit Cloudflare
 Workers", or a custom token with *Workers Scripts: Edit*), `CLOUDFLARE_ACCOUNT_ID`,
-`EVDS_API_KEY`, `ESTAT_APP_ID`.
+`EVDS_API_KEY`, `ESTAT_APP_ID`, `FRED_API_KEY` and `TIINGO_API_KEY` (the last two for the fair value lens).
+A push to `fx-fair-value` does not redeploy: its changes go live on the next daily run or a manual dispatch.
 
 ## Files
 
@@ -40,6 +41,7 @@ Workers", or a custom token with *Workers Scripts: Edit*), `CLOUDFLARE_ACCOUNT_I
 | `data.py` | market registry + fetch/parquet cache (yfinance, FRED, ONS, e-Stat, EVDS) |
 | `build.py` | runs every market × window, writes `site/data.json` |
 | `site/index.html` | the whole UI (Market Readings): static HTML + Plotly.js, reads `data.json` (valuation lens) and `risk.json` (risk lens) |
+| `site/fx.json` | EURUSD fair value readings, **not committed**: built in CI by `fx/site_export.py` from [gohnJalt/fx-fair-value](https://github.com/gohnJalt/fx-fair-value) |
 | `site/risk.json` | XU100/lira risk readings, **committed**: pushed from the jump-model machine after each daily run (`jump-model/src/site_export.py`), because its USDTRY source is a local Bloomberg file CI cannot fetch |
 | `PRODUCT.md` | product truth for the combined site |
 | `evaluate.py` | window study — regenerates every table in `results/` |

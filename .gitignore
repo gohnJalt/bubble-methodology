@@ -5,6 +5,7 @@ __pycache__/
 .venv/
 graphify-out/
 site/data.json
+site/fx.json
 .wrangler/
 DESIGN.md
 

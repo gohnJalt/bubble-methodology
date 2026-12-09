@@ -31,7 +31,7 @@ the model and the validation behind it.
 
 Each lens is a separately validated statistical model with its pass and fail results
 published next to it. The site never blends models into a composite score and never
-turns a reading into advice. Two lenses today:
+turns a reading into advice. Three lenses today:
 
 - **Valuation (monthly):** the Bubble Methodology. It measures each market's
   CPI-deflated real index against its own rolling trend, using a leverage-corrected z,
@@ -43,6 +43,11 @@ turns a reading into advice. Two lenses today:
   only (§8.7, not blind, with a live kill rule); a stress flag (MSGJ1, the XU100-USD
   volatility percentile, which turns on after 3 sessions above the 92.5th percentile);
   jump probabilities; and the FX share of USD risk.
+- **Fair value (monthly):** EURUSD against a behavioural equilibrium exchange rate (BEER)
+  (repo `github.com/gohnJalt/fx-fair-value`). Two DOLS models fitted from 2005 are shown
+  side by side: relative CPI/PPI, and productivity plus real rates. It is **descriptive
+  only**: no specification beat a random walk out of sample (2020 onward), and the two
+  models can disagree on the sign of the gap.
 
 ## Operating Context
 
@@ -57,7 +62,11 @@ turns a reading into advice. Two lenses today:
   `reports/history.csv` and `reports/daily.csv`) into this repo and pushes, which
   triggers the deploy. Only derived numbers and returns are published, never the raw
   BFIX file.
-- The two lenses update on different clocks: risk daily after the close, valuation
+- Fair value data is built in the same workflow: it checks out `gohnJalt/fx-fair-value`,
+  runs `site_export.py` (FRED, Tiingo, ECB, Eurostat; secrets `FRED_API_KEY` and
+  `TIINGO_API_KEY`) and writes `site/fx.json`. If the export fails, the live `fx.json`
+  is re-served and the page shows it as stale.
+- The lenses update on different clocks: risk daily after the close, valuation
   monthly (with a provisional current month). The UI must show each lens's own as-of
   date.
 
@@ -71,7 +80,9 @@ turns a reading into advice. Two lenses today:
 - The holdout period (2020 onward) is labelled as such, and live readings since
   2026-09-28 are labelled live. `history.csv` carries `period` =
   validation/holdout/live.
-- Either lens can fail independently. Each degrades to a visible stale or error state
+- The fair value lens never presents its gap as a signal or forecast; its out-of-sample
+  failure is shown on its page, not only on Methodology.
+- Any lens can fail independently. Each degrades to a visible stale or error state
   without taking the other down.
 - The site is named **Market Readings** for now. It is undecided, so keep the name
   swappable in one place. The valuation lens keeps the name "Bubble Methodology" as its

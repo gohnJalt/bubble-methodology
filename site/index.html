@@ -259,7 +259,7 @@ const ORDER = ["turkey", "new_york", "london", "asia"];   // Turkey first: the o
 const SERIES = { E:"XU100 (TRY)", USD:"XU100 (USD)", F:"USDTRY (long USD)" };
 const CFG = { displayModeBar:false, responsive:true };
 const COMP = { real_rate:"the real interest rate", credit:"credit growth", curve:"the yield curve" };
-let V = null, R = null, VERR = null, RERR = null, SYNC = [];
+let V = null, R = null, F = null, VERR = null, RERR = null, FERR = null, SYNC = [];
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -388,7 +388,7 @@ function nav({ page, win }) {
     `<button type="button" aria-expanded="false">${name}</button><div class="menu">${items.map(link).join("")}</div></div>` : "";
   const bubbles = ORDER.filter(k => V && V.markets[k]).map(k => [k, short[V.markets[k].index] || V.markets[k].index]);
   $("#nav").innerHTML = link(["", "Overview"]) + model("Regime Models", [["risk", "XU100 and the lira"]]) +
-    model("Bubbles", bubbles) + link(["method", "Methodology"]);
+    model("Bubbles", bubbles) + model("Fair Value", [["eurusd", "EURUSD"]]) + link(["method", "Methodology"]);
 }
 
 // ---------------------------------------------------------------- exhibit scaffolding
@@ -652,6 +652,83 @@ function compChart(el, s) {
   draw(el, [{ x:s.months, y:s.v, line:{ color:c.series, width:1.2 }, hovertemplate:"%{y:.2f}" }], L);
 }
 
+// ---------------------------------------------------------------- fair value (from fx.json, github.com/gohnJalt/fx-fair-value)
+const FX_SRC = { eurusd:"EURUSD", hicp:"euro-area consumer prices", cpi:"US consumer prices", ea_ppi:"euro-area producer prices",
+  us_ppi:"US producer prices", ea_prod:"euro-area output per worker", us_prod:"US output per worker",
+  ea10y:"euro-area 10-year yield", us10y:"US 10-year yield" };
+const FX_MODEL = { PPP:"Long-run average only, no fundamentals", prod_cp:"Relative prices (CPI/PPI)",
+  "prod+rir":"Productivity and real rates", "prod+tot+nfa+rir":"Classic four fundamentals (dropped)" };
+const gapPc = x => fin(x) ? (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(1) + "%" : "—";
+const gapWord = x => !fin(x) ? "not available" : Math.abs(x) < .05 ? "at fair value" : x < 0 ? "below fair value" : "above fair value";
+const fxMonths = () => F.months.map(m => m + "-15");
+function fxAge() { return Math.round((Date.now() - Date.parse(F.built.replace(" UTC", "Z").replace(" ", "T"))) / 864e5); }
+function fxStale() {
+  if (!F) return "";
+  const age = fxAge(), old = F.stale.map(s => `${FX_SRC[s.series] || s.series} (last ${monthName(s.last_obs)})`);
+  return (age > 3 ? `<div class="callout"><b>EURUSD fair value was last rebuilt ${age} days ago.</b> The daily refresh has not ` +
+    `published since ${esc(F.built)}; readings are as of ${monthName(F.asof)}.</div>` : "") +
+    (old.length ? `<div class="callout"><b>Some inputs are six months old or more</b> and are carried forward: ${esc(listAnd(old))}.</div>` : "");
+}
+function fxRows(first) {
+  const i = F.months.length - 1, spot = F.eurusd[i];
+  return `<div class="tbl${first ? " first" : ""}"><table><thead><tr><th class="l">Model</th><th>EURUSD</th><th>Fair value</th><th>Gap to fair value</th>` +
+    `<th>Data through</th></tr></thead><tbody>` + ["main", "alt"].map(k => {
+      const s = F.specs[k];
+      return `<tr><td>${esc(s.label)}<small>fitted from ${s.start.slice(0, 4)}</small></td>` +
+        `<td class="num">${fin(spot) ? spot.toFixed(4) : "—"}<small>monthly average</small></td>` +
+        `<td class="num">${fin(s.fair[i]) ? s.fair[i].toFixed(4) : "—"}</td>` +
+        `<td class="num"><span class="big">${gapPc(s.mis[i])}</span><small>${gapWord(s.mis[i])}</small></td>` +
+        `<td class="num">${monthName(F.asof)}<small>${F.prov ? "provisional, month to date" : "settled"}</small></td></tr>`;
+    }).join("") + "</tbody></table></div>";
+}
+function fxPriceChart(el, height) {
+  const c = C(), x = fxMonths(), m = F.specs.main, a = F.specs.alt, f4 = v => v.toFixed(4);
+  const traces = [
+    { x, y:F.eurusd, name:"EURUSD, monthly average", line:{ color:c.ink, width:1.5 }, hovertemplate:"%{y:.4f}" },
+    { x, y:m.fair, name:`fair value: ${m.label}`, line:{ color:c.ink2, width:1.2, dash:"dash" }, hovertemplate:"%{y:.4f}" },
+    { x, y:a.fair, name:`fair value: ${a.label}`, line:{ color:c.ink3, width:1.2, dash:"dot" }, hovertemplate:"%{y:.4f}" },
+  ];
+  const ends = [endLabel(x, F.eurusd, f4), endLabel(x, m.fair, f4, "y", c.ink2), endLabel(x, a.fair, f4, "y", c.ink3)]
+    .filter(Boolean).sort((p, q) => p.y - q.y);
+  ends.forEach((e, i) => { if (i && e.y - ends[i - 1].y < .025) e.y = ends[i - 1].y + .025; });
+  const L = layout(height, { showlegend:true, margin:{ l:46, r:62, t:34, b:30 }, annotations:ends });
+  L.yaxis.title.text = "US dollars per euro";
+  L.xaxis.range = [x[0], x.at(-1)];
+  draw(el, traces, L);
+}
+function fxGapChart(el, height) {
+  const c = C(), x = fxMonths(), m = F.specs.main, a = F.specs.alt;
+  const traces = [
+    { x, y:m.mis, name:m.label, line:{ color:c.ink, width:1.4 }, hovertemplate:"%{y:.1f}%" },
+    { x, y:a.mis, name:a.label, line:{ color:c.ink2, width:1.2, dash:"dash" }, hovertemplate:"%{y:.1f}%" },
+  ];
+  const ends = [endLabel(x, m.mis, gapPc), endLabel(x, a.mis, gapPc, "y", c.ink2)].filter(Boolean).sort((p, q) => p.y - q.y);
+  if (ends.length > 1 && ends[1].y - ends[0].y < 3) ends[1].y = ends[0].y + 3;
+  const L = layout(height, { showlegend:true, margin:{ l:46, r:62, t:34, b:30 }, shapes:[hline(0, c.ink, "dot")],
+    annotations:[{ xref:"paper", x:0, y:0, xanchor:"left", yanchor:"bottom", showarrow:false, text:"at fair value",
+      font:{ size:11, color:c.ink2 }, bgcolor:c.paper, borderpad:2 }, ...ends] });
+  L.yaxis.title.text = "gap to fair value, %";
+  L.yaxis.ticksuffix = "%";
+  L.xaxis.range = [x[0], x.at(-1)];
+  draw(el, traces, L);
+}
+function fxVerdict(o) {   // 12-month test against a no-change forecast; red only for a significant fail
+  if (o.rmse_12 < 1 && o.dm_p_12 < .05) return st("normal", "Better than no change");
+  if (o.rmse_12 > 1 && o.dm_p_12 < .05) return st("bubble", "Worse than no change");
+  return st("n/a", "No better than no change");
+}
+function fxOosTable() {
+  const hl = o => o.rho === "fixed_3y" ? "3 years, fixed" : `${(o.half_life / 12).toFixed(1)} years, estimated`;
+  const r = v => fin(v) ? v.toFixed(2) : "—";
+  return `<div class="tbl"><table><thead><tr><th class="l">Model</th><th class="l">Speed of closing the gap</th>` +
+    `<th>6 months</th><th>12 months</th><th>24 months</th><th class="l">Verdict, 12 months</th></tr></thead><tbody>` +
+    F.oos.map(o => `<tr><td>${esc(FX_MODEL[o.model] || o.model)}<small>fitted from ${o.start.slice(0, 4)} to 2019</small></td>` +
+      `<td class="l">${hl(o)}<small>half-life</small></td><td class="num">${r(o.rmse_6)}</td><td class="num">${r(o.rmse_12)}</td>` +
+      `<td class="num">${r(o.rmse_24)}</td><td class="l">${fxVerdict(o)}</td></tr>`).join("") + "</tbody></table></div>" +
+    `<p class="tbl-note">Forecast error relative to assuming EURUSD does not move; below 1 would mean the model helped. ` +
+    `Forecasts start each month from January 2020.</p>`;
+}
+
 // ---------------------------------------------------------------- shared blocks
 // 1-day ES is not shown on main pages: it failed the 2020–26 test (Methodology carries it)
 function riskTable() {
@@ -751,8 +828,9 @@ function keyReadings(win) {
 
 function pageOverview(win) {
   let html = `<h1 tabindex="-1">Where markets stand</h1><p class="lede lede-front">Daily risk for Turkish stocks and the lira, ` +
-    `and a monthly check on whether major indices look stretched. Each model is read on its own; none is a forecast.</p>` +
-    riskStale() + valStale() +
+    `a monthly check on whether major indices look stretched, and where EURUSD sits against its fundamentals. ` +
+    `Each model is read on its own; none is a forecast.</p>` +
+    riskStale() + valStale() + fxStale() +
     `<section class="krs" aria-label="Key readings">${keyReadings(win)}</section><div class="gap">`;
   html += R ? exhibit(1, "stress", "Turkish stress gauge, past two years",
     `How tense the Turkish market is compared with its own past, from 0 (calmest) to 100 (most stressed). ` +
@@ -778,9 +856,16 @@ function pageOverview(win) {
         `Whether each index, after inflation, is trading unusually far above its own long-run trend. ` +
         `Above its bubble line reads as a bubble; close to it, elevated. Click a row for that market.`,
         t + (loaded.length > 1 ? plot("x-cross", `Distance above trend for each index; latest ${loaded.map(([m, rr]) => `${m.index} ${sign(rr.z.at(-1))}`).join(", ")}`) : "")) + "</section>";
-    $("#main").innerHTML = html;
-    if (loaded.length > 1) crossChart($("#x-cross"), loaded);
-  } else $("#main").innerHTML = html;
+  }
+  html += `<section class="section"><div class="page-head"><div><h2>Fair value, monthly</h2></div></div>` + (F ?
+    exhibit(5, "fx", "EURUSD against two fair-value models",
+      `Where the exchange rate sits against the level each model's fundamentals point to. ` +
+      `Below zero, EURUSD is under that fair value. The models can disagree. <a href="#/eurusd">EURUSD page</a>`,
+      fxRows() + plot("x-fx", `Gap between EURUSD and each fair value; latest ${["main", "alt"].map(k => `${F.specs[k].label} ${gapPc(F.specs[k].mis.at(-1))}`).join(", ")}`))
+    : `<div class="callout err"><b>EURUSD fair value could not be loaded.</b> ${esc(FERR || "")}</div>`) + "</section>";
+  $("#main").innerHTML = html;
+  if (V) { const { loaded } = valRows(win); if (loaded.length > 1) crossChart($("#x-cross"), loaded); }
+  if (F) fxGapChart($("#x-fx"), 300);
   if (R) {
     stressChart($("#x-stress"), Math.max(0, nSess() - 504), 330);
     varChart($("#x-breach"), "E", Math.max(0, nSess() - 250), 300);
@@ -913,12 +998,46 @@ function pageMarket(m, win) {
   heatChart($("#heat"), m);
 }
 
+function pageFx() {
+  if (!F) {
+    $("#main").innerHTML = `<h1 tabindex="-1">EURUSD</h1><div class="callout err"><b>Fair value readings could not be loaded.</b> ${esc(FERR || "")}</div>`;
+    return;
+  }
+  const d = F.drivers;
+  $("#main").innerHTML = `<div class="page-head"><div><h1 tabindex="-1">EURUSD</h1><p class="lede">Fair value, monthly. ` +
+    `Where euro-area and US fundamentals put the exchange rate, under two models fitted from 2005.</p></div></div>` + fxStale() +
+    `<div class="callout"><b>A description, not a forecast.</b> Neither model predicted EURUSD better than assuming no change over 2020 to 2026, ` +
+    `and the two can point in opposite directions. <a href="#/method">Methodology</a> has the tests.</div>` +
+    fxRows(true) +
+    `<div class="gap">` + exhibit(1, "f-price", "EURUSD and its fair value under each model",
+      `The monthly average exchange rate (dark line) against the level each model's fundamentals point to.`,
+      plot("f-price", `EURUSD against two fair values; latest EURUSD ${F.eurusd.at(-1).toFixed(4)}, ` +
+        ["main", "alt"].map(k => `${F.specs[k].label} ${F.specs[k].fair.at(-1).toFixed(4)}`).join(", "))) + "</div>" +
+    `<div class="gap">` + exhibit(2, "f-gap", "How far EURUSD is from each fair value",
+      `Above zero, EURUSD is higher than the model's fair value; below zero, lower.`,
+      plot("f-gap", `Gap to fair value; latest ${["main", "alt"].map(k => `${F.specs[k].label} ${gapPc(F.specs[k].mis.at(-1))}`).join(", ")}`)) + "</div>" +
+    `<div class="gap">` + exhibit(3, "f-drv", "What moves the fair values",
+      `Each input is the euro area relative to the US. Relative prices drive the first model; ` +
+      `output per worker and real interest rates drive the second.`,
+      Object.keys(d).map(k => `<div class="plot"><div class="ctitle">${esc(d[k].label)}, latest: ` +
+        `<span class="num">${sign(lastFin(d[k].v))}</span></div><div id="drv-${k}"></div></div>`).join("")) + "</div>" +
+    `<div class="gap">` + exhibit(4, "f-oos", "Did the gap predict EURUSD? Tested on 2020 to 2026",
+      `Each model was fitted on data to 2019, then used to forecast EURUSD from 2020 by assuming the gap closes at a set speed.`,
+      fxOosTable()) + "</div>" +
+    `<p class="lede coda-link">How the models were chosen, including the ones that failed: <a href="#/method">Methodology</a>.</p>`;
+  fxPriceChart($("#f-price"), 460);
+  fxGapChart($("#f-gap"), 300);
+  Object.keys(d).forEach(k => compChart($(`#drv-${k}`), { months:fxMonths(), v:d[k].v }));
+}
+
 function pageMethod() {
   $("#main").innerHTML = $("#method").innerHTML;
   const cv = $("#main #caveats");
   if (cv && R) cv.innerHTML = R.caveats.map(c => `<li>${esc(c)}</li>`).join("");
   const vr = $("#main #vrec");
   if (vr) vr.innerHTML = validation();
+  const fc = $("#main #fxcaveats");
+  if (fc && F) fc.innerHTML = F.caveats.map(c => `<li>${esc(c)}</li>`).join("");
 }
 
 function tidyTables(root) {   // header scopes, and each table named after its exhibit
@@ -937,11 +1056,12 @@ function render() {
   const m = V && V.markets[rt.page];
   if (rt.page === "method") pageMethod();
   else if (rt.page === "risk") pageRisk(rt.s);
+  else if (rt.page === "eurusd") pageFx();
   else if (m) pageMarket(m, rt.win);
   else pageOverview(rt.win);
   wireSync();
   tidyTables($("#main"));
-  document.title = (m ? m.index + " · " : rt.page === "risk" ? "XU100 and lira · " : rt.page === "method" ? "Methodology · " : "") + NAME;
+  document.title = (m ? m.index + " · " : rt.page === "risk" ? "XU100 and lira · " : rt.page === "eurusd" ? "EURUSD fair value · " : rt.page === "method" ? "Methodology · " : "") + NAME;
   lastPage = rt.page;
 }
 
@@ -1004,16 +1124,18 @@ async function get(url) {
 }
 window.addEventListener("DOMContentLoaded", async () => {
   $("#brand").textContent = NAME;
-  const [v, r] = await Promise.allSettled([get("data.json"), get("risk.json")]);
+  const [v, r, f] = await Promise.allSettled([get("data.json"), get("risk.json"), get("fx.json")]);
   if (v.status === "fulfilled") V = v.value; else VERR = v.reason.message;
   if (r.status === "fulfilled") R = r.value; else RERR = r.reason.message;
-  if (!V && !R) {
-    $("#main").innerHTML = `<h1>${NAME}</h1><div class="callout err"><b>No readings could be loaded.</b> Valuation: ${esc(VERR)}. Risk: ${esc(RERR)}. Reload to try again.</div>`;
+  if (f.status === "fulfilled") F = f.value; else FERR = f.reason.message;
+  if (!V && !R && !F) {
+    $("#main").innerHTML = `<h1>${NAME}</h1><div class="callout err"><b>No readings could be loaded.</b> Valuation: ${esc(VERR)}. Risk: ${esc(RERR)}. Fair value: ${esc(FERR)}. Reload to try again.</div>`;
     return;
   }
   $("#issue").innerHTML = R ? `Daily readings as of <b>${dayName(R.asof)}</b>` : `Valuation rebuilt ${esc(V.built)}`;
   $("#foot").innerHTML = `<span>${NAME}. Statistical readings, not advice or forecasts of returns.</span>` +
-    `<span>${R ? `Risk published ${esc(R.built)}` : "Risk unavailable"} · ${V ? `Valuation rebuilt ${esc(V.built)}` : "Valuation unavailable"}</span>`;
+    `<span>${R ? `Risk published ${esc(R.built)}` : "Risk unavailable"} · ${V ? `Valuation rebuilt ${esc(V.built)}` : "Valuation unavailable"} · ` +
+    `${F ? `Fair value rebuilt ${esc(F.built)}` : "Fair value unavailable"}</span>`;
   render();
 });
 </script>
@@ -1021,7 +1143,7 @@ window.addEventListener("DOMContentLoaded", async () => {
 <template id="method">
 <article class="prose">
 <h1 tabindex="-1">Methodology</h1>
-<p class="lede">Two lenses, each validated on its own terms. They are shown side by side and never blended, so one model's failure cannot hide inside another's number.</p>
+<p class="lede">Three lenses, each validated on its own terms. They are shown side by side and never blended, so one model's failure cannot hide inside another's number.</p>
 
 <section class="part">
 <h2>Regime Models: XU100 and the lira, daily</h2>
@@ -1063,6 +1185,21 @@ window.addEventListener("DOMContentLoaded", async () => {
 <li><b>The Nikkei is restricted to 1990 onward, and is still weak.</b> That restriction was chosen after seeing the result.</li>
 <li><b>Headline CPI is a choice, and Turkish CPI is contested.</b> The official series is used.</li>
 </ul>
+</section>
+<section class="part">
+<h2>Fair Value: EURUSD, monthly</h2>
+<ol>
+<li><b>What is modelled.</b> The real exchange rate: the monthly average of daily EURUSD (FRED before 2020, Tiingo after), multiplied by euro-area consumer prices (HICP, seasonally adjusted) and divided by US CPI, then logged. Every input is the euro area relative to the US.</li>
+<li><b>Model.</b> A behavioural equilibrium exchange rate (BEER, Clark and MacDonald 1998): the real rate regressed on its fundamentals by dynamic OLS with three monthly leads and lags and Newey-West errors. The fair value is the long-run part of that fit, converted back to dollars per euro at the latest prices.</li>
+<li><b>Two models.</b> <i>Relative prices:</i> the CPI/PPI ratio, a proxy for productivity in traded goods. <i>Productivity and real rates:</i> real GDP per worker and the real 10-year yield gap (yield minus annual inflation). Both are fitted from January 2005 and shown side by side; neither is preferred on the evidence.</li>
+<li><b>Data timing.</b> Quarterly inputs sit on the quarter's last month and are carried forward until the next release; nothing is interpolated forward. The current month is a month-to-date average and is marked provisional. GDP per worker is interpolated across 2020 Q2 to 2021 Q1, when US layoffs and euro-area furlough schemes distorted it.</li>
+</ol>
+<h3>How the models were chosen</h3>
+<p>The textbook specification (productivity, terms of trade, net foreign assets and the real rate) had the wrong signs on productivity and net foreign assets and no long-run relationship, so it was dropped. A search then tried 575 combinations of alternative measures and extra inputs (government debt and spending, oil) over three start dates: 1,725 fits. A fit was kept if a cointegration test passed (Engle-Granger, or Johansen with a small-sample correction) and every coefficient had its expected sign on the full sample and on each half. Fourteen passed, all with one or two inputs; with this many tries, some passes are luck.</p>
+<h3>Out of sample</h3>
+<p>Each surviving fit was estimated to 2019 and used to forecast EURUSD 6, 12 and 24 months ahead from 2020, closing the gap at its estimated speed or at a fixed three-year half-life. None beat assuming no change. A plain long-run average with a three-year half-life tied it. The fair values are therefore published as a description of where fundamentals point, not as a timing signal.</p>
+<h3>Limitations</h3>
+<ul id="fxcaveats"><li>Fair value readings not loaded.</li></ul>
 </section>
 <p class="coda">These models measure statistical deviation and risk. They do not forecast returns and say nothing about what to do.</p>
 </article>
