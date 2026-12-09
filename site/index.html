@@ -646,9 +646,10 @@ function heatChart(el, m) {
     colorscale:[[0, c.grid], [1, c.red]], customdata:z.map(row => row.map(v => v === 1 ? "bubble" : "not flagged")),
     hovertemplate:"%{y} trend, %{x|%Y-%m}: %{customdata}<extra></extra>" }], L);
 }
-function compChart(el, s) {
-  const c = C(), L = layout(120, { annotations:[endLabel(s.months, s.v, sign)] });
+function compChart(el, s, fmt = sign) {
+  const c = C(), L = layout(120, { annotations:[endLabel(s.months, s.v, fmt)] });
   L.margin = { l:40, r:44, t:6, b:22 };
+  L.xaxis.range = [s.months[s.v.findIndex(fin)], s.months.at(-1)];   // end labels must not stretch the axis
   draw(el, [{ x:s.months, y:s.v, line:{ color:c.series, width:1.2 }, hovertemplate:"%{y:.2f}" }], L);
 }
 
@@ -656,8 +657,16 @@ function compChart(el, s) {
 const FX_SRC = { eurusd:"EURUSD", hicp:"euro-area consumer prices", cpi:"US consumer prices", ea_ppi:"euro-area producer prices",
   us_ppi:"US producer prices", ea_prod:"euro-area output per worker", us_prod:"US output per worker",
   ea10y:"euro-area 10-year yield", us10y:"US 10-year yield" };
-const FX_MODEL = { PPP:"Long-run average only, no fundamentals", prod_cp:"Relative prices (CPI/PPI)",
-  "prod+rir":"Productivity and real rates", "prod+tot+nfa+rir":"Classic four fundamentals (dropped)" };
+// Exhibit 3 inputs in plain words; log ratios shown as an index so the level means something
+const FX_DRV = {
+  prod_cp:{ label:"Consumer prices relative to producer prices", idx:true },
+  prod:{ label:"Output per worker", idx:true },
+  rir:{ label:"Real 10-year interest rate gap", unit:" pp" } };
+const fxFmt = k => FX_DRV[k].idx ? (v => v.toFixed(1)) : (v => sign(v) + FX_DRV[k].unit);
+function fxDriver(k) {   // index (first month = 100) for log ratios, the raw gap otherwise
+  const v = F.drivers[k].v, b = v.find(fin);
+  return FX_DRV[k].idx ? v.map(x => fin(x) ? 100 * Math.exp(x - b) : null) : v;
+}
 const gapPc = x => fin(x) ? (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(1) + "%" : "—";
 const gapWord = x => !fin(x) ? "not available" : Math.abs(x) < .05 ? "at fair value" : x < 0 ? "below fair value" : "above fair value";
 const fxMonths = () => F.months.map(m => m + "-15");
@@ -676,7 +685,7 @@ function fxRows(first) {
       const s = F.specs[k];
       return `<tr><td>${esc(s.label)}<small>fitted from ${s.start.slice(0, 4)}</small></td>` +
         `<td class="num">${fin(spot) ? spot.toFixed(4) : "—"}<small>monthly average</small></td>` +
-        `<td class="num">${fin(s.fair[i]) ? s.fair[i].toFixed(4) : "—"}</td>` +
+        `<td class="num">${fin(s.fair[i]) ? s.fair[i].toFixed(4) : "—"}<small>US dollars per euro</small></td>` +
         `<td class="num"><span class="big">${gapPc(s.mis[i])}</span><small>${gapWord(s.mis[i])}</small></td>` +
         `<td class="num">${monthName(F.asof)}<small>${F.prov ? "provisional, month to date" : "settled"}</small></td></tr>`;
     }).join("") + "</tbody></table></div>";
@@ -712,23 +721,6 @@ function fxGapChart(el, height) {
   L.xaxis.range = [x[0], x.at(-1)];
   draw(el, traces, L);
 }
-function fxVerdict(o) {   // 12-month test against a no-change forecast; red only for a significant fail
-  if (o.rmse_12 < 1 && o.dm_p_12 < .05) return st("normal", "Better than no change");
-  if (o.rmse_12 > 1 && o.dm_p_12 < .05) return st("bubble", "Worse than no change");
-  return st("n/a", "No better than no change");
-}
-function fxOosTable() {
-  const hl = o => o.rho === "fixed_3y" ? "3 years, fixed" : `${(o.half_life / 12).toFixed(1)} years, estimated`;
-  const r = v => fin(v) ? v.toFixed(2) : "—";
-  return `<div class="tbl"><table><thead><tr><th class="l">Model</th><th class="l">Speed of closing the gap</th>` +
-    `<th>6 months</th><th>12 months</th><th>24 months</th><th class="l">Verdict, 12 months</th></tr></thead><tbody>` +
-    F.oos.map(o => `<tr><td>${esc(FX_MODEL[o.model] || o.model)}<small>fitted from ${o.start.slice(0, 4)} to 2019</small></td>` +
-      `<td class="l">${hl(o)}<small>half-life</small></td><td class="num">${r(o.rmse_6)}</td><td class="num">${r(o.rmse_12)}</td>` +
-      `<td class="num">${r(o.rmse_24)}</td><td class="l">${fxVerdict(o)}</td></tr>`).join("") + "</tbody></table></div>" +
-    `<p class="tbl-note">Forecast error relative to assuming EURUSD does not move; below 1 would mean the model helped. ` +
-    `Forecasts start each month from January 2020.</p>`;
-}
-
 // ---------------------------------------------------------------- shared blocks
 // 1-day ES is not shown on main pages: it failed the 2020–26 test (Methodology carries it)
 function riskTable() {
@@ -1017,17 +1009,14 @@ function pageFx() {
       `Above zero, EURUSD is higher than the model's fair value; below zero, lower.`,
       plot("f-gap", `Gap to fair value; latest ${["main", "alt"].map(k => `${F.specs[k].label} ${gapPc(F.specs[k].mis.at(-1))}`).join(", ")}`)) + "</div>" +
     `<div class="gap">` + exhibit(3, "f-drv", "What moves the fair values",
-      `Each input is the euro area relative to the US. Relative prices drive the first model; ` +
-      `output per worker and real interest rates drive the second.`,
-      Object.keys(d).map(k => `<div class="plot"><div class="ctitle">${esc(d[k].label)}, latest: ` +
-        `<span class="num">${sign(lastFin(d[k].v))}</span></div><div id="drv-${k}"></div></div>`).join("")) + "</div>" +
-    `<div class="gap">` + exhibit(4, "f-oos", "Did the gap predict EURUSD? Tested on 2020 to 2026",
-      `Each model was fitted on data to 2019, then used to forecast EURUSD from 2020 by assuming the gap closes at a set speed.`,
-      fxOosTable()) + "</div>" +
+      `Each input is the euro area relative to the US. The first model follows relative prices; the second, output per worker ` +
+      `and real interest rates. Price and output are indexed to ${monthName(F.months[0])} = 100.`,
+      Object.keys(FX_DRV).filter(k => d[k]).map(k => `<div class="plot"><div class="ctitle">${FX_DRV[k].label}, latest: ` +
+        `<span class="num">${fxFmt(k)(lastFin(fxDriver(k)))}</span></div><div id="drv-${k}"></div></div>`).join("")) + "</div>" +
     `<p class="lede coda-link">How the models were chosen, including the ones that failed: <a href="#/method">Methodology</a>.</p>`;
   fxPriceChart($("#f-price"), 460);
   fxGapChart($("#f-gap"), 300);
-  Object.keys(d).forEach(k => compChart($(`#drv-${k}`), { months:fxMonths(), v:d[k].v }));
+  Object.keys(FX_DRV).filter(k => d[k]).forEach(k => compChart($(`#drv-${k}`), { months:fxMonths(), v:fxDriver(k) }, FX_DRV[k].idx ? fxFmt(k) : sign));
 }
 
 function pageMethod() {
